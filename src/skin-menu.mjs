@@ -186,6 +186,20 @@ export function buildSkinMenuScript({
   const trackedReaders = new Set();
   const trackedImages = new Map();
   const trackedControllers = new Set();
+  const trackedObservers = new Set();
+  const prefersReducedMotion = () => {
+    try { return Boolean(globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches); }
+    catch { return false; }
+  };
+  const morphLabel = (node, nextText) => {
+    const text = String(nextText);
+    if (node.textContent === text) return;
+    node.textContent = text;
+    if (prefersReducedMotion()) return;
+    node.dataset.morph = "from";
+    void node.offsetWidth;
+    delete node.dataset.morph;
+  };
   const rawChannel = typeof BroadcastChannel === "function"
     ? new BroadcastChannel("heige-codex-skin-v2")
     : null;
@@ -254,6 +268,10 @@ export function buildSkinMenuScript({
       try { reject(new DOMException("HeiGe menu generation disposed", "AbortError")); } catch {}
     }
     trackedImages.clear();
+    for (const observer of trackedObservers) {
+      try { observer.disconnect(); } catch {}
+    }
+    trackedObservers.clear();
     channel.close();
     const ownedMenu = document.getElementById(data.menuId);
     const ownedStyle = document.getElementById(data.styleId);
@@ -266,6 +284,7 @@ export function buildSkinMenuScript({
     if (window.__heigeCodexSkinRuntime === runtime) {
       delete document.documentElement.dataset.heigeCodexSkin;
       delete document.documentElement.dataset.heigeReadability;
+      delete document.documentElement.dataset.heigeModalOpen;
       for (const name of Object.keys(data.transparency.surfaces)) {
         document.documentElement.style.removeProperty("--heige-" + name + "-opacity");
       }
@@ -336,11 +355,13 @@ export function buildSkinMenuScript({
 
   const backdrop = document.createElement("div");
   backdrop.dataset.heigeRole = "theme-center-backdrop";
+  backdrop.dataset.open = "false";
   backdrop.hidden = true;
 
   const panel = document.createElement("section");
   panel.id = data.menuId + "-panel";
   panel.dataset.heigeRole = "theme-center";
+  panel.dataset.open = "false";
   panel.setAttribute("role", "dialog");
   panel.setAttribute("aria-modal", "true");
   panel.setAttribute("aria-labelledby", data.menuId + "-title");
@@ -364,7 +385,10 @@ export function buildSkinMenuScript({
   saveState.dataset.heigeRole = "save-state";
   saveState.dataset.state = "saved";
   saveState.setAttribute("aria-live", "polite");
-  saveState.textContent = "已保存";
+  const saveStateLabel = document.createElement("span");
+  saveStateLabel.dataset.heigeRole = "save-state-label";
+  saveStateLabel.textContent = "已保存";
+  saveState.appendChild(saveStateLabel);
   const closeButton = document.createElement("button");
   closeButton.type = "button";
   closeButton.dataset.heigeRole = "theme-center-close";
@@ -398,7 +422,10 @@ export function buildSkinMenuScript({
   const updateButton = document.createElement("button");
   updateButton.type = "button";
   updateButton.dataset.heigeRole = "update-check";
-  updateButton.textContent = "检查更新";
+  const updateButtonLabel = document.createElement("span");
+  updateButtonLabel.dataset.heigeRole = "update-check-label";
+  updateButtonLabel.textContent = "检查更新";
+  updateButton.appendChild(updateButtonLabel);
   updateButton.disabled = data.control?.available !== true;
   updateBar.append(versionText, updateButton);
   const appearanceHelp = document.createElement("aside");
@@ -417,12 +444,59 @@ export function buildSkinMenuScript({
   const customGrid = document.createElement("div");
   customGrid.dataset.heigeRole = "custom-theme-grid";
   customSection.append(customHeading, customGrid);
+  const builtInHeader = document.createElement("div");
+  builtInHeader.dataset.heigeRole = "theme-section-header";
+  const builtInTitleGroup = document.createElement("div");
+  builtInTitleGroup.dataset.heigeRole = "theme-section-title";
   const builtInHeading = document.createElement("h3");
   builtInHeading.textContent = "内置主题";
-  builtInHeading.style.cssText = "margin:0 0 9px;font-size:13px;";
+  builtInHeading.style.cssText = "margin:0;font-size:13px;";
+  const themeCount = document.createElement("span");
+  themeCount.dataset.heigeRole = "theme-count";
+  themeCount.setAttribute("aria-live", "polite");
+  const themeCountLabel = document.createElement("span");
+  themeCountLabel.dataset.heigeRole = "theme-count-label";
+  themeCount.appendChild(themeCountLabel);
+  builtInTitleGroup.append(builtInHeading, themeCount);
+  const themeFilter = document.createElement("div");
+  themeFilter.dataset.heigeRole = "theme-filter";
+  themeFilter.setAttribute("role", "group");
+  themeFilter.setAttribute("aria-label", "按外观筛选内置主题");
+  const filterPill = document.createElement("span");
+  filterPill.dataset.heigeRole = "theme-filter-pill";
+  filterPill.dataset.ready = "false";
+  filterPill.setAttribute("aria-hidden", "true");
+  themeFilter.appendChild(filterPill);
+  const filterDefinitions = [
+    { id: "all", label: "全部" },
+    { id: "light", label: "浅色" },
+    { id: "dark", label: "深色" },
+  ];
+  const filterTabs = [];
+  const filterCountNodes = new Map();
+  for (const definition of filterDefinitions) {
+    const option = document.createElement("button");
+    option.type = "button";
+    option.dataset.heigeRole = "theme-filter-option";
+    option.dataset.filter = definition.id;
+    option.setAttribute("aria-pressed", String(definition.id === "all"));
+    const optionText = document.createElement("span");
+    optionText.textContent = definition.label;
+    const optionCount = document.createElement("span");
+    optionCount.dataset.heigeRole = "theme-filter-count";
+    option.append(optionText, optionCount);
+    filterTabs.push(option);
+    filterCountNodes.set(definition.id, optionCount);
+    themeFilter.appendChild(option);
+  }
+  builtInHeader.append(builtInTitleGroup, themeFilter);
   const themeGrid = document.createElement("section");
   themeGrid.dataset.heigeRole = "theme-grid";
-  scroll.append(currentHero, updateBar, appearanceHelp, quickActions, customSection, builtInHeading, themeGrid);
+  const themeFilterEmpty = document.createElement("div");
+  themeFilterEmpty.dataset.heigeRole = "theme-filter-empty";
+  themeFilterEmpty.textContent = "当前分类暂无内置主题";
+  themeFilterEmpty.hidden = true;
+  scroll.append(currentHero, updateBar, appearanceHelp, quickActions, customSection, builtInHeader, themeGrid, themeFilterEmpty);
   const footer = document.createElement("footer");
   footer.dataset.heigeRole = "theme-center-footer";
   panel.append(header, scroll, footer);
@@ -447,6 +521,9 @@ export function buildSkinMenuScript({
   const transparencyValue = document.createElement("output");
   transparencyValue.setAttribute("for", transparencyLabel.htmlFor);
   transparencyValue.dataset.heigeRole = "transparency-value";
+  const transparencyValueLabel = document.createElement("span");
+  transparencyValueLabel.dataset.heigeRole = "transparency-value-label";
+  transparencyValue.appendChild(transparencyValueLabel);
   const transparencySlider = document.createElement("input");
   transparencySlider.id = transparencyLabel.htmlFor;
   transparencySlider.type = "range";
@@ -467,9 +544,11 @@ export function buildSkinMenuScript({
   footer.appendChild(transparencySection);
   transparencySection.hidden = !data.transparencyControl;
   let transparency = data.transparency.defaultValue;
+  let transparencyPainted = false;
   const setTransparency = (value, persist = true, broadcast = true) => {
     assertCurrent();
     if (!validTransparency(value)) return false;
+    const previous = transparency;
     transparency = value;
     for (const [name, base] of Object.entries(data.transparency.surfaces)) {
       const opacity = Math.max(data.transparency.minOpacity, Math.min(100,
@@ -479,7 +558,17 @@ export function buildSkinMenuScript({
     transparencySlider.value = String(value);
     transparencySlider.setAttribute("aria-valuenow", String(value));
     transparencySlider.setAttribute("aria-valuetext", value + "，" + (value === 50 ? "默认" : "越大越通透"));
-    transparencyValue.textContent = value + (value === 50 ? "（默认）" : "");
+    transparencyValue.dataset.default = String(value === 50);
+    const nextValueText = value + (value === 50 ? "（默认）" : "");
+    if (transparencyValueLabel.textContent !== nextValueText) {
+      transparencyValueLabel.textContent = nextValueText;
+      if (transparencyPainted && value !== previous && !prefersReducedMotion()) {
+        transparencyValueLabel.dataset.tick = value > previous ? "up" : "down";
+        void transparencyValueLabel.offsetWidth;
+        delete transparencyValueLabel.dataset.tick;
+      }
+    }
+    transparencyPainted = true;
     if (persist) {
       try { localStorage.setItem(data.transparencyKey, String(value)); } catch {}
     }
@@ -520,8 +609,9 @@ export function buildSkinMenuScript({
   readabilitySwitch.setAttribute("aria-describedby", readabilityState.id);
   readabilitySwitch.style.cssText = "position:relative;flex:none;width:42px;height:24px;padding:0;border:1px solid #31526b;border-radius:999px;cursor:pointer;-webkit-app-region:no-drag;";
   const readabilityKnob = document.createElement("span");
+  readabilityKnob.dataset.heigeRole = "switch-knob";
   readabilityKnob.setAttribute("aria-hidden", "true");
-  readabilityKnob.style.cssText = "position:absolute;top:3px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.24);";
+  readabilityKnob.style.cssText = "position:absolute;top:3px;left:4px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.24);";
   readabilitySwitch.appendChild(readabilityKnob);
   readabilitySection.append(readabilityCopy, readabilitySwitch);
   footer.appendChild(readabilitySection);
@@ -531,7 +621,7 @@ export function buildSkinMenuScript({
     assertCurrent();
     readabilitySwitch.setAttribute("aria-checked", String(readabilityEnabled));
     readabilitySwitch.style.background = readabilityEnabled ? "#087d8a" : "#66788a";
-    readabilityKnob.style.left = readabilityEnabled ? "21px" : "4px";
+    readabilityKnob.style.transform = readabilityEnabled ? "translate3d(17px, 0, 0)" : "translate3d(0, 0, 0)";
     readabilityState.textContent = readabilityEnabled ? "已开启，文字更清晰" : "已关闭，背景完全通透";
   };
   const setReadability = (value, persist = true, broadcast = true) => {
@@ -553,6 +643,7 @@ export function buildSkinMenuScript({
   setReadability(readReadability(), false, false);
 
   let hidden = false;
+  let syncFilterPill = () => false;
   const writePanelOpen = (open) => {
     try {
       if (open) sessionStorage.setItem(data.panelOpenKey, "1");
@@ -565,13 +656,21 @@ export function buildSkinMenuScript({
   const setPanelOpen = (open, { focusTrigger = false } = {}) => {
     assertCurrent();
     const next = open === true && !hidden;
+    backdrop.dataset.open = String(next);
+    panel.dataset.open = String(next);
     backdrop.hidden = !next;
     panel.style.display = next ? "grid" : "none";
+    if (next) document.documentElement.dataset.heigeModalOpen = "true";
+    else delete document.documentElement.dataset.heigeModalOpen;
     button.setAttribute("aria-expanded", String(next));
     button.setAttribute("aria-label", hidden ? "显示主题入口" : "打开主题中心");
     writePanelOpen(next);
-    if (next) closeButton.focus();
-    else if (focusTrigger) button.focus();
+    if (next) {
+      syncFilterPill({ immediate: true });
+      closeButton.focus();
+    } else if (focusTrigger) {
+      button.focus();
+    }
   };
   listen(panel, "focusin", (event) => {
     event.target?.scrollIntoView?.({ block: "nearest" });
@@ -584,7 +683,8 @@ export function buildSkinMenuScript({
       return;
     }
     if (event.key !== "Tab") return;
-    const focusable = [...panel.querySelectorAll("button:not([disabled]),[tabindex='0']")];
+    const focusable = [...panel.querySelectorAll("button:not([disabled]),[tabindex='0']")]
+      .filter((node) => !node.closest("[hidden]"));
     if (focusable.length === 0) return;
     const first = focusable[0];
     const last = focusable.at(-1);
@@ -812,6 +912,105 @@ export function buildSkinMenuScript({
     customSection.hidden = false;
   };
 
+  const appearanceFromColors = (colors) => {
+    const surface = typeof colors?.surface === "string" ? colors.surface : "";
+    if (!/^#[0-9a-f]{6}$/i.test(surface)) return "system";
+    const r = Number.parseInt(surface.slice(1, 3), 16);
+    const g = Number.parseInt(surface.slice(3, 5), 16);
+    const b = Number.parseInt(surface.slice(5, 7), 16);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b > 128 ? "light" : "dark";
+  };
+
+  let activeFilter = "all";
+  let filterPillReady = false;
+  const bundledCards = new Map();
+  const themeFilterBucket = (theme) => (
+    theme.appearance === "light" || theme.appearance === "dark"
+      ? theme.appearance
+      : appearanceFromColors(theme.colors) === "dark"
+        ? "dark"
+        : "light"
+  );
+  syncFilterPill = ({ immediate = false } = {}) => {
+    const activeTab = filterTabs.find((tab) => tab.dataset.filter === activeFilter) ?? filterTabs[0];
+    if (!activeTab) return false;
+    const width = Number(activeTab.offsetWidth) || 0;
+    const height = Number(activeTab.offsetHeight) || 0;
+    if (width <= 0 || height <= 0) return false;
+    const x = Number(activeTab.offsetLeft) || 0;
+    const y = Number(activeTab.offsetTop) || 0;
+    const snap = immediate || !filterPillReady || prefersReducedMotion();
+    if (snap) filterPill.dataset.ready = "false";
+    themeFilter.dataset.pillMeasured = "true";
+    filterPill.style.width = width + "px";
+    filterPill.style.height = height + "px";
+    filterPill.style.transform = "translate3d(" + x + "px, " + y + "px, 0)";
+    if (snap) {
+      void filterPill.offsetWidth;
+      filterPillReady = true;
+      filterPill.dataset.ready = "true";
+    }
+    return true;
+  };
+  const applyThemeFilter = (nextFilter, { immediatePill = false } = {}) => {
+    assertCurrent();
+    if (!["all", "light", "dark"].includes(nextFilter)) return false;
+    activeFilter = nextFilter;
+    let totalCount = 0;
+    let lightCount = 0;
+    let darkCount = 0;
+    let visibleCount = 0;
+    for (const { theme, card } of bundledCards.values()) {
+      totalCount += 1;
+      const bucket = themeFilterBucket(theme);
+      if (bucket === "light") lightCount += 1;
+      else darkCount += 1;
+      const visible = activeFilter === "all" || bucket === activeFilter;
+      card.hidden = !visible;
+      if (visible) visibleCount += 1;
+    }
+    filterCountNodes.get("all").textContent = String(totalCount);
+    filterCountNodes.get("light").textContent = String(lightCount);
+    filterCountNodes.get("dark").textContent = String(darkCount);
+    for (const tab of filterTabs) {
+      tab.setAttribute("aria-pressed", String(tab.dataset.filter === activeFilter));
+    }
+    themeFilterEmpty.hidden = visibleCount > 0 || totalCount === 0;
+    morphLabel(
+      themeCountLabel,
+      activeFilter === "all" ? String(totalCount) : visibleCount + " / " + totalCount,
+    );
+    syncFilterPill({ immediate: immediatePill });
+    return true;
+  };
+  for (const tab of filterTabs) {
+    listen(tab, "click", () => {
+      applyThemeFilter(tab.dataset.filter);
+    });
+  }
+  listen(themeFilter, "keydown", (event) => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    const currentIndex = filterTabs.indexOf(document.activeElement);
+    if (currentIndex < 0) return;
+    event.preventDefault();
+    const nextIndex = event.key === "Home"
+      ? 0
+      : event.key === "End"
+        ? filterTabs.length - 1
+        : (currentIndex + (event.key === "ArrowRight" ? 1 : -1) + filterTabs.length) % filterTabs.length;
+    const targetTab = filterTabs[nextIndex];
+    targetTab.focus();
+    applyThemeFilter(targetTab.dataset.filter);
+  });
+  if (typeof ResizeObserver === "function") {
+    const filterObserver = new ResizeObserver(() => {
+      if (!signal.aborted && !backdrop.hidden) syncFilterPill({ immediate: !filterPillReady });
+    });
+    filterObserver.observe(themeFilter);
+    for (const tab of filterTabs) filterObserver.observe(tab);
+    trackedObservers.add(filterObserver);
+  }
+
   for (const theme of themes) {
     if (theme.origin === "user") {
       mountUserThemeRow(theme);
@@ -820,9 +1019,11 @@ export function buildSkinMenuScript({
         void requestThemeSelection(theme.id);
       });
       rows.set(theme.id, themeRow);
+      bundledCards.set(theme.id, { theme, card: themeRow });
       themeGrid.appendChild(themeRow);
     }
   }
+  applyThemeFilter("all", { immediatePill: true });
 
   // ---- 自定义图片：本地选图 -> 压缩 -> 取色 -> 生成 CSS -> 持久化 ----
   const imageError = (message) => new Error(message);
@@ -997,14 +1198,6 @@ export function buildSkinMenuScript({
 
   const hex = (r, g, b) => "#" + [r, g, b].map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("");
   const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
-  const appearanceFromColors = (colors) => {
-    const surface = typeof colors?.surface === "string" ? colors.surface : "";
-    if (!/^#[0-9a-f]{6}$/i.test(surface)) return "system";
-    const r = Number.parseInt(surface.slice(1, 3), 16);
-    const g = Number.parseInt(surface.slice(3, 5), 16);
-    const b = Number.parseInt(surface.slice(5, 7), 16);
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b > 128 ? "light" : "dark";
-  };
 
   const extractPalette = (canvas) => {
     const ctx = canvas.getContext("2d");
@@ -1052,7 +1245,7 @@ export function buildSkinMenuScript({
   let currentCustom = null;   // 内存态：save 失败时仍以它为准，不被 localStorage 里的旧图覆盖
   const paintSaveState = (state, message) => {
     saveState.dataset.state = state;
-    saveState.textContent = message;
+    morphLabel(saveStateLabel, message);
   };
   paintCurrentTheme = (themeId) => {
     const theme = themes.find((candidate) => candidate.id === themeId);
@@ -1463,8 +1656,9 @@ export function buildSkinMenuScript({
     persistenceSwitch.setAttribute("aria-labelledby", headingTitle.id);
     persistenceSwitch.style.cssText = "position:relative;flex:none;width:42px;height:24px;padding:0;border:1px solid #31526b;border-radius:999px;cursor:pointer;-webkit-app-region:no-drag;";
     const switchKnob = document.createElement("span");
+    switchKnob.dataset.heigeRole = "switch-knob";
     switchKnob.setAttribute("aria-hidden", "true");
-    switchKnob.style.cssText = "position:absolute;top:3px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.24);";
+    switchKnob.style.cssText = "position:absolute;top:3px;left:4px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.24);";
     persistenceSwitch.appendChild(switchKnob);
     heading.append(headingCopy, persistenceSwitch);
 
@@ -1554,7 +1748,7 @@ export function buildSkinMenuScript({
       persistenceSwitch.disabled = pending;
       persistenceSwitch.style.background = persistenceEnabled ? "#087d8a" : "#66788a";
       persistenceSwitch.style.opacity = pending ? ".64" : "1";
-      switchKnob.style.left = persistenceEnabled ? "21px" : "4px";
+      switchKnob.style.transform = persistenceEnabled ? "translate3d(17px, 0, 0)" : "translate3d(0, 0, 0)";
       headingState.textContent = pending ? "正在等待后台确认…" : persistenceEnabled ? "已开启，下次启动继续使用" : "已关闭，仅保留本次会话";
     };
     const safeClientError = (error) => {
@@ -1575,27 +1769,46 @@ export function buildSkinMenuScript({
       return cleared;
     };
     let availableUpdate = null;
+    let copyResetTimer = null;
+    const clearCopyFeedback = () => {
+      if (copyResetTimer !== null) {
+        clearLater(copyResetTimer);
+        copyResetTimer = null;
+      }
+      delete updateButton.dataset.copied;
+    };
+    const markCopiedFeedback = () => {
+      clearCopyFeedback();
+      updateButton.dataset.copied = "true";
+      morphLabel(updateButtonLabel, "\\u2713 已复制");
+      copyResetTimer = later(() => {
+        copyResetTimer = null;
+        delete updateButton.dataset.copied;
+        if (availableUpdate !== null) morphLabel(updateButtonLabel, "复制更新指令");
+      }, 1600);
+    };
     const paintUpdateState = (state, latestVersion = null) => {
       assertCurrent();
+      clearCopyFeedback();
       if (state === "checking") {
         versionText.textContent = "正在检查 GitHub…";
-        updateButton.textContent = "检查中";
+        morphLabel(updateButtonLabel, "检查中");
         updateButton.disabled = true;
       } else if (state === "latest") {
         versionText.textContent = "v" + data.currentVersion + " 已是最新版";
-        updateButton.textContent = "再次检查";
+        morphLabel(updateButtonLabel, "再次检查");
         updateButton.disabled = false;
       } else if (state === "available") {
         versionText.textContent = "发现新版本 v" + latestVersion;
-        updateButton.textContent = "复制更新指令";
+        morphLabel(updateButtonLabel, "复制更新指令");
         updateButton.disabled = false;
       } else if (state === "error") {
         versionText.textContent = "暂时无法检查更新";
-        updateButton.textContent = "重新检查";
+        morphLabel(updateButtonLabel, "重新检查");
         updateButton.disabled = false;
       } else {
         versionText.textContent = "当前版本 v" + data.currentVersion;
-        updateButton.textContent = "检查更新";
+        morphLabel(updateButtonLabel, "检查更新");
         updateButton.disabled = false;
       }
     };
@@ -1779,6 +1992,7 @@ export function buildSkinMenuScript({
         if (!navigator.clipboard?.writeText) throw new Error("Clipboard API unavailable");
         await navigator.clipboard.writeText(text);
         assertCurrent();
+        markCopiedFeedback();
         showAlert("更新指令已复制，请粘贴到 Codex 对话中执行。", "success");
         return true;
       } catch {}
@@ -1793,6 +2007,7 @@ export function buildSkinMenuScript({
         textarea.focus();
         textarea.select();
         if (document.execCommand?.("copy") !== true) throw new Error("copy command failed");
+        markCopiedFeedback();
         showAlert("更新指令已复制，请粘贴到 Codex 对话中执行。", "success");
         return true;
       } catch {

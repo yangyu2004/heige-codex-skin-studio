@@ -2146,3 +2146,154 @@ test("dispose removes transparency properties and listeners and invalidates the 
   assert.equal(opacity(page, "sidebar"), "");
   assert.equal(page.window.localStorage.getItem("heigeCodexTransparency"), "80", "dispose retains the saved preference");
 });
+
+test("appearance filter glides its shared pill indicator, filters cards, and cleans up ResizeObserver", async (t) => {
+  const observers = [];
+  class FakeResizeObserver {
+    constructor(callback) {
+      this.callback = callback;
+      this.observed = [];
+      this.disconnected = false;
+      observers.push(this);
+    }
+    observe(target) {
+      this.observed.push(target);
+    }
+    disconnect() {
+      this.disconnected = true;
+    }
+  }
+  const page = await menuWindow({
+    entries: [
+      {
+        id: "miku-488137",
+        name: "Miku",
+        appearance: "light",
+        accent: "#19c9e5",
+        colors: { accent: "#19c9e5", secondary: "#ed6ec1", surface: "#f5f6fc", text: "#122c60" },
+        css: "html { color: #122c60; }",
+      },
+      {
+        id: "genshin-night",
+        name: "Night",
+        appearance: "dark",
+        accent: "#4455aa",
+        colors: { accent: "#4455aa", secondary: "#d25c9d", surface: "#121725", text: "#f4f6ff" },
+        css: "html { color: #f4f6ff; }",
+      },
+      {
+        id: "genshin-dawn",
+        name: "Dawn",
+        appearance: "light",
+        accent: "#f0a04b",
+        colors: { accent: "#f0a04b", secondary: "#ffd59e", surface: "#fff9f0", text: "#2c1f14" },
+        css: "html { color: #2c1f14; }",
+      },
+    ],
+  });
+  t.after(() => page.close());
+
+  page.window.ResizeObserver = FakeResizeObserver;
+  await page.injectAgain();
+
+  const filter = page.document.querySelector('[data-heige-role="theme-filter"]');
+  const pill = page.document.querySelector('[data-heige-role="theme-filter-pill"]');
+  const tabs = [...page.document.querySelectorAll('[data-heige-role="theme-filter-option"]')];
+  const count = page.document.querySelector('[data-heige-role="theme-count"]');
+  assert.equal(tabs.length, 3);
+  assert.equal(pill.getAttribute("aria-hidden"), "true");
+  assert.equal(count.textContent, "3");
+  assert.equal(page.document.documentElement.dataset.heigeModalOpen, undefined);
+
+  const metrics = [
+    { left: 3, top: 3, width: 58, height: 26 },
+    { left: 63, top: 3, width: 62, height: 26 },
+    { left: 127, top: 3, width: 60, height: 26 },
+  ];
+  tabs.forEach((tab, index) => {
+    Object.defineProperties(tab, {
+      offsetLeft: { configurable: true, get: () => metrics[index].left },
+      offsetTop: { configurable: true, get: () => metrics[index].top },
+      offsetWidth: { configurable: true, get: () => metrics[index].width },
+      offsetHeight: { configurable: true, get: () => metrics[index].height },
+    });
+  });
+
+  await page.openThemeCenter();
+  assert.equal(page.document.documentElement.dataset.heigeModalOpen, "true");
+  assert.equal(page.panel.dataset.open, "true");
+  assert.equal(page.backdrop.dataset.open, "true");
+  assert.equal(filter.dataset.pillMeasured, "true");
+  assert.equal(pill.dataset.ready, "true");
+  assert.equal(pill.style.width, "58px");
+  assert.equal(pill.style.height, "26px");
+  assert.equal(pill.style.transform, "translate3d(3px, 3px, 0)");
+
+  tabs[1].click();
+  await page.flush();
+  assert.equal(tabs[1].getAttribute("aria-pressed"), "true");
+  assert.equal(tabs[0].getAttribute("aria-pressed"), "false");
+  assert.equal(pill.style.width, "62px");
+  assert.equal(pill.style.transform, "translate3d(63px, 3px, 0)");
+  assert.equal(count.textContent, "2 / 3");
+  assert.equal(page.document.querySelector('[data-heige-theme-id="miku-488137"]').hidden, false);
+  assert.equal(page.document.querySelector('[data-heige-theme-id="genshin-dawn"]').hidden, false);
+  assert.equal(page.document.querySelector('[data-heige-theme-id="genshin-night"]').hidden, true);
+
+  tabs[1].focus();
+  filter.dispatchEvent(new page.window.KeyboardEvent("keydown", {
+    key: "ArrowRight",
+    bubbles: true,
+    cancelable: true,
+  }));
+  await page.flush();
+  assert.equal(page.document.activeElement, tabs[2]);
+  assert.equal(tabs[2].getAttribute("aria-pressed"), "true");
+  assert.equal(pill.style.width, "60px");
+  assert.equal(pill.style.transform, "translate3d(127px, 3px, 0)");
+  assert.equal(count.textContent, "1 / 3");
+  assert.equal(page.document.querySelector('[data-heige-theme-id="genshin-night"]').hidden, false);
+  assert.equal(page.document.querySelector('[data-heige-theme-id="miku-488137"]').hidden, true);
+
+  metrics[2].left = 140;
+  metrics[2].width = 68;
+  observers.at(-1).callback();
+  assert.equal(pill.style.width, "68px");
+  assert.equal(pill.style.transform, "translate3d(140px, 3px, 0)");
+
+  page.closeButton.click();
+  await page.flush();
+  assert.equal(page.document.documentElement.dataset.heigeModalOpen, undefined);
+  assert.equal(page.panel.dataset.open, "false");
+
+  page.runtime.dispose();
+  assert.equal(observers.at(-1).disconnected, true);
+});
+
+test("copying an update instruction morphs the button label in-place and resets cleanly", async (t) => {
+  const page = await menuWindow({ currentVersion: "5.2.2" });
+  t.after(() => page.close());
+  Object.defineProperty(page.window.navigator, "clipboard", {
+    configurable: true,
+    value: { async writeText() {} },
+  });
+
+  page.updateButton.click();
+  await page.flush();
+  const request = page.runtime.status().controlRequest;
+  page.runtime.receiveUpdateCheckResult({
+    schemaVersion: 1,
+    requestId: request.requestId,
+    generation: request.generation,
+    status: "update-available",
+    currentVersion: "5.2.2",
+    latestVersion: "5.3.0",
+    releaseUrl: "https://github.com/HeiGeAi/heige-codex-skin-studio/releases/tag/v5.3.0",
+  });
+  assert.equal(page.updateButton.textContent, "复制更新指令");
+
+  page.updateButton.click();
+  await page.flush();
+  assert.equal(page.updateButton.dataset.copied, "true");
+  assert.equal(page.updateButton.textContent, "✓ 已复制");
+});

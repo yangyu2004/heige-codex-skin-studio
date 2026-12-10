@@ -55,6 +55,32 @@ test("ships the responsive Aurora Gallery dialog without animation", () => {
   assert.doesNotMatch(THEME_CENTER_STYLE, /@keyframes|animation:/);
 });
 
+test("ships critically-damped silky motion tokens, tabular numerals, and reduced-motion guards", () => {
+  assert.match(THEME_CENTER_STYLE, /--ease-silky:\s*cubic-bezier\(0\.22,\s*1,\s*0\.36,\s*1\)/);
+  assert.match(THEME_CENTER_STYLE, /--ease-expo:\s*cubic-bezier\(0\.16,\s*1,\s*0\.3,\s*1\)/);
+  assert.match(THEME_CENTER_STYLE, /--ease-press:\s*cubic-bezier\(0\.2,\s*0,\s*0,\s*1\)/);
+  assert.match(THEME_CENTER_STYLE, /scale\(0\.96\)\s+translateY\(6px\)/);
+  assert.match(THEME_CENTER_STYLE, /transform\s+220ms\s+var\(--ease-expo\)/);
+  assert.match(
+    THEME_CENTER_STYLE,
+    /\[data-heige-role="theme-option"\]:active:not\(:disabled\)\s*\{[^}]*transform:\s*scale\(0\.975\)[^}]*80ms\s+var\(--ease-press\)/s,
+  );
+  assert.match(
+    THEME_CENTER_STYLE,
+    /\[data-heige-role="theme-filter-pill"\]\s*\{[^}]*pointer-events:\s*none/s,
+  );
+  assert.match(
+    THEME_CENTER_STYLE,
+    /\[data-heige-role="transparency-value"\]\s*\{[^}]*font-variant-numeric:\s*tabular-nums/s,
+  );
+  assert.match(THEME_CENTER_STYLE, /@media \(prefers-reduced-motion: reduce\)/);
+  assert.match(THEME_CENTER_STYLE, /@media print/);
+  assert.doesNotMatch(THEME_CENTER_STYLE, /transition:\s*all\b/);
+  for (const [, ms] of THEME_CENTER_STYLE.matchAll(/(\d+(?:\.\d+)?)ms/g)) {
+    assert.ok(Number(ms) < 300, `transition timing ${ms}ms must stay below 300ms`);
+  }
+});
+
 test("limits Electron no-drag regions to interactive theme controls", () => {
   const rootRule = /#heige-codex-skin-menu\s*\{([^}]*)\}/.exec(THEME_CENTER_STYLE)?.[1] ?? "";
   const triggerRule = /\[data-heige-role="menu-trigger"\]\s*\{([^}]*)\}/.exec(THEME_CENTER_STYLE)?.[1] ?? "";
